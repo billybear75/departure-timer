@@ -1,0 +1,120 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  background-color: #f4f6f8;
+  color: #222222;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  padding: 16px;
+}
+
+.container {
+  background-color: #ffffff;
+  width: 100%;
+  max-width: 380px;
+  padding: 28px 24px;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+h1 {
+  font-size: 1.4rem;
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+.input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.input-group label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #444444;
+}
+
+.input-group input {
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 1rem;
+  border: 1px solid #cccccc;
+  border-radius: 8px;
+}
+
+.input-group input:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+
+#calculate-btn {
+  width: 100%;
+  padding: 12px;
+  margin-top: 4px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #ffffff;
+  background-color: #2563eb;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+#calculate-btn:hover {
+  background-color: #1d4ed8;
+}
+
+.result {
+  margin-top: 20px;
+  padding: 16px;
+  border-radius: 8px;
+  background-color: #f8fafc;
+  text-align: center;
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.result:empty {
+  display: none;
+}
+
+.result-time {
+  font-size: 0.95rem;
+  color: #475569;
+}
+
+.result-status {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.result-status.upcoming {
+  color: #2563eb;
+}
+
+.result-status.now {
+  color: #16a34a;
+}
+
+.result-status.missed {
+  color: #dc2626;
+}
+
+.result.error {
+  background-color: #fef2f2;
+  color: #dc2626;
+  font-size: 0.95rem;
+  font-weight: 500;
+}
