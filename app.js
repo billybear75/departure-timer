@@ -2,10 +2,15 @@ const currentTimeEl = document.getElementById("current-time");
 const scheduleInput = document.getElementById("schedule-input");
 const travelMinutesInput = document.getElementById("travel-minutes");
 const applyBtn = document.getElementById("apply-btn");
+const resetBtn = document.getElementById("reset-btn");
 const warningArea = document.getElementById("warning");
 const resultArea = document.getElementById("result");
 
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const STORAGE_KEY = "departureCalculatorSettings";
+const DEFAULT_SCHEDULE_TEXT = "08:30, 12:10, 15:40, 18:20, 21:00";
+const DEFAULT_TRAVEL_MINUTES = 15;
+const IMMEDIATE_THRESHOLD_SECONDS = 179;
 
 // ===== 순수 계산 함수 =====
 
@@ -27,16 +32,16 @@ function parseScheduleInput(rawText) {
 
     const hours = Number(match[1]);
     const minutes = Number(match[2]);
-    const totalMinutes = hours * 60 + minutes;
+    const totalSeconds = hours * 3600 + minutes * 60;
 
-    if (!uniqueValidMap.has(totalMinutes)) {
-      uniqueValidMap.set(totalMinutes, token);
+    if (!uniqueValidMap.has(totalSeconds)) {
+      uniqueValidMap.set(totalSeconds, token);
     }
   }
 
   const validTimes = Array.from(uniqueValidMap.entries())
     .sort((a, b) => a[0] - b[0])
-    .map(([totalMinutes, timeText]) => ({ timeText, totalMinutes }));
+    .map(([totalSeconds, timeText]) => ({ timeText, totalSeconds }));
 
   return {
     isEmpty: tokens.length === 0,
@@ -46,7 +51,7 @@ function parseScheduleInput(rawText) {
 }
 
 function validateTravelMinutes(rawValue) {
-  const trimmed = rawValue.trim();
+  const trimmed = String(rawValue).trim();
   if (trimmed === "") {
     return { valid: false, travelMinutes: null, error: "이동 시간을 입력해 주세요." };
   }
@@ -63,7 +68,9 @@ function validateTravelMinutes(rawValue) {
   return { valid: true, travelMinutes, error: null };
 }
 
-function formatTime(totalMinutes) {
+function formatTime(totalSeconds) {
+  const safeSeconds = Math.max(0, totalSeconds);
+  const totalMinutes = Math.floor(safeSeconds / 60);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
@@ -77,49 +84,61 @@ function formatCurrentTime(date) {
 }
 
 function selectSchedules(validTimes, travelMinutes, now) {
-  const nowTotalMinutes = now.getHours() * 60 + now.getMinutes();
+  const nowTotalSeconds =
+    now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+  const travelSeconds = travelMinutes * 60;
 
   const available = validTimes
     .map((item) => {
-      const departureTotalMinutes = item.totalMinutes - travelMinutes;
+      const departureTotalSeconds = item.totalSeconds - travelSeconds;
       return {
         targetTimeText: item.timeText,
-        departureTotalMinutes,
+        departureTotalSeconds,
       };
     })
-    .filter((item) => item.departureTotalMinutes >= nowTotalMinutes);
+    .filter(
+      (item) =>
+        item.departureTotalSeconds >= 0 &&
+        item.departureTotalSeconds >= nowTotalSeconds
+    );
 
   if (available.length === 0) {
     return {
       first: null,
       second: null,
-      statusText: "오늘 탑승 가능 일정 종료",
+      badgeText: "일정 종료",
+      remainingText: "오늘 탑승 가능 일정 종료",
       statusType: "ended",
     };
   }
 
   const firstItem = available[0];
-  const remainingMinutes = firstItem.departureTotalMinutes - nowTotalMinutes;
-  const isImmediate = remainingMinutes <= 2;
+  const remainingSeconds = firstItem.departureTotalSeconds - nowTotalSeconds;
+  const isImmediate = remainingSeconds <= IMMEDIATE_THRESHOLD_SECONDS;
+  const remainingMinutes = Math.floor(remainingSeconds / 60);
+  const remainingRemainderSeconds = remainingSeconds % 60;
 
   const first = {
     targetTimeText: firstItem.targetTimeText,
-    departureTimeText: formatTime(firstItem.departureTotalMinutes),
-    remainingMinutes,
+    departureTimeText: formatTime(firstItem.departureTotalSeconds),
+    remainingSeconds,
   };
 
   const second =
     available.length >= 2
       ? {
           targetTimeText: available[1].targetTimeText,
-          departureTimeText: formatTime(available[1].departureTotalMinutes),
+          departureTimeText: formatTime(available[1].departureTotalSeconds),
         }
       : null;
 
   return {
     first,
     second,
-    statusText: isImmediate ? "지금 바로 출발" : `${remainingMinutes}분 뒤 출발`,
+    badgeText: isImmediate ? "지금 출발" : "출발 예정",
+    remainingText: isImmediate
+      ? "지금 바로 출발"
+      : `${remainingMinutes}분 ${remainingRemainderSeconds}초 뒤 출발`,
     statusType: isImmediate ? "now" : "upcoming",
   };
 }
@@ -143,6 +162,49 @@ function buildWarningMessage(travelValidation, parsedSchedule) {
   }
 
   return messages.join(" / ");
+}
+
+// ===== localStorage 보조 함수 =====
+
+function loadSavedSettings() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.scheduleText === "string" &&
+      (typeof parsed.travelMinutes === "number" || typeof parsed.travelMinutes === "string")
+    ) {
+      return {
+        scheduleText: parsed.scheduleText,
+        travelMinutes: String(parsed.travelMinutes),
+      };
+    }
+    return null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function saveSettings(scheduleText, travelMinutes) {
+  try {
+    const payload = JSON.stringify({ scheduleText, travelMinutes });
+    window.localStorage.setItem(STORAGE_KEY, payload);
+  } catch (_error) {
+    // 저장 실패 시에도 앱 동작 유지
+  }
+}
+
+function clearSavedSettings() {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch (_error) {
+    // 삭제 실패 시에도 앱 동작 유지
+  }
 }
 
 // ===== DOM 렌더링 함수 =====
@@ -184,10 +246,15 @@ function renderScheduleResult(selection) {
 
   const badge = document.createElement("span");
   badge.className = `status-badge ${selection.statusType}`;
-  badge.textContent = selection.statusText;
+  badge.textContent = selection.badgeText;
 
   firstHeader.append(firstTitle, badge);
   firstCard.append(firstHeader);
+
+  const remainingEl = document.createElement("p");
+  remainingEl.className = `remaining-time ${selection.statusType}`;
+  remainingEl.textContent = selection.remainingText;
+  firstCard.append(remainingEl);
 
   if (selection.first) {
     firstCard.append(
@@ -238,7 +305,7 @@ function clearScheduleResult() {
 let appliedState = {
   canCalculate: false,
   validTimes: [],
-  travelMinutes: 15,
+  travelMinutes: DEFAULT_TRAVEL_MINUTES,
 };
 
 function updateDisplay() {
@@ -257,7 +324,7 @@ function updateDisplay() {
   renderScheduleResult(selection);
 }
 
-function handleApply() {
+function applyInputs(shouldSave) {
   const travelValidation = validateTravelMinutes(travelMinutesInput.value);
   const parsedSchedule = parseScheduleInput(scheduleInput.value);
   const warningMessage = buildWarningMessage(travelValidation, parsedSchedule);
@@ -268,7 +335,7 @@ function handleApply() {
     appliedState = {
       canCalculate: false,
       validTimes: [],
-      travelMinutes: 15,
+      travelMinutes: DEFAULT_TRAVEL_MINUTES,
     };
     clearScheduleResult();
     return;
@@ -280,10 +347,44 @@ function handleApply() {
     travelMinutes: travelValidation.travelMinutes,
   };
 
+  if (shouldSave) {
+    saveSettings(scheduleInput.value, travelValidation.travelMinutes);
+  }
+
   updateDisplay();
 }
 
-applyBtn.addEventListener("click", handleApply);
+function handleApply() {
+  applyInputs(true);
+}
 
-updateDisplay();
+function handleReset() {
+  clearSavedSettings();
+  scheduleInput.value = DEFAULT_SCHEDULE_TEXT;
+  travelMinutesInput.value = String(DEFAULT_TRAVEL_MINUTES);
+  applyInputs(false);
+}
+
+function initializeApp() {
+  const saved = loadSavedSettings();
+  if (saved) {
+    scheduleInput.value = saved.scheduleText;
+    travelMinutesInput.value = saved.travelMinutes;
+  } else {
+    scheduleInput.value = DEFAULT_SCHEDULE_TEXT;
+    travelMinutesInput.value = String(DEFAULT_TRAVEL_MINUTES);
+  }
+
+  applyInputs(false);
+}
+
+applyBtn.addEventListener("click", handleApply);
+resetBtn.addEventListener("click", handleReset);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    updateDisplay();
+  }
+});
+
+initializeApp();
 setInterval(updateDisplay, 1000);
