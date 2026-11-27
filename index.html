@@ -10,9 +10,18 @@
   <main class="container">
     <h1>출발 시간 계산기</h1>
 
+    <div class="clock-bar" aria-live="off">
+      <span class="clock-label">현재 시각</span>
+      <time id="current-time" class="clock-value">--:--:--</time>
+    </div>
+
     <div class="input-group">
-      <label for="target-time">목표 시각</label>
-      <input type="time" id="target-time">
+      <label for="schedule-input">시간표 입력 (HH:MM, 줄바꿈 또는 쉼표 구분)</label>
+      <textarea
+        id="schedule-input"
+        rows="4"
+        placeholder="예: 08:10, 08:25&#10;08:40, 09:00"
+      ></textarea>
     </div>
 
     <div class="input-group">
@@ -20,7 +29,9 @@
       <input type="number" id="travel-minutes" value="15" min="0">
     </div>
 
-    <button type="button" id="calculate-btn">계산하기</button>
+    <button type="button" id="apply-btn">적용하기</button>
+
+    <div id="warning" class="warning" role="alert"></div>
 
     <section id="result" class="result" aria-live="polite"></section>
   </main>
