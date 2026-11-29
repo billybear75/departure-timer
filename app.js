@@ -12,7 +12,7 @@ const resultArea = document.getElementById("result");
 const STORAGE_KEY = "departureCalculatorSettings";
 const DEFAULT_TRAVEL_MINUTES = 15;
 const IMMEDIATE_THRESHOLD_SECONDS = 179;
-const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const TIME_PATTERN = /^([01]\d|2[0-4]):([0-5]\d)$/;
 const DAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"];
 const VALID_TABS = ["weekday", "saturday", "holiday"];
 
@@ -81,7 +81,15 @@ function formatTime(totalSeconds) {
   const totalMinutes = Math.floor(safeSeconds / 60);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
+  if (hours >= 24) {
+    return `${String(hours % 24).padStart(2, "0")}:${String(minutes).padStart(2, "0")} (익일)`;
+  }
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
+function formatDisplayTime(timeText) {
+  const totalSeconds = parseTimeToSeconds(timeText);
+  return totalSeconds === null ? timeText : formatTime(totalSeconds);
 }
 
 function formatCurrentTime(date) {
@@ -147,7 +155,7 @@ function evaluateSelectedTrain(scheduleTimes, selectedTrainTime, travelMinutes, 
   const remainingRemainderSeconds = remainingSeconds % 60;
 
   const first = {
-    targetTimeText: selectedTrainTime,
+    targetTimeText: formatDisplayTime(selectedTrainTime),
     departureTimeText: formatTime(departureTotalSeconds),
     remainingSeconds,
   };
@@ -159,7 +167,7 @@ function evaluateSelectedTrain(scheduleTimes, selectedTrainTime, travelMinutes, 
     const nextTrainSeconds = parseTimeToSeconds(nextTrainTime);
     if (nextTrainSeconds !== null) {
       second = {
-        targetTimeText: nextTrainTime,
+        targetTimeText: formatDisplayTime(nextTrainTime),
         departureTimeText: formatTime(nextTrainSeconds - travelSeconds),
       };
     }
@@ -257,7 +265,7 @@ function renderTrainGrid(gridItems, selectedTrainTime) {
     button.type = "button";
     button.className = "train-btn";
     button.dataset.time = item.timeText;
-    button.textContent = item.timeText;
+    button.textContent = formatDisplayTime(item.timeText);
     button.disabled = item.isDisabled;
 
     const isSelected = !item.isDisabled && item.timeText === selectedTrainTime;
