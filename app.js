@@ -1,53 +1,61 @@
+const todayDateEl = document.getElementById("today-date");
+const stationNameEl = document.getElementById("station-name");
 const currentTimeEl = document.getElementById("current-time");
-const scheduleInput = document.getElementById("schedule-input");
+const settingsPanelEl = document.getElementById("settings-panel");
 const travelMinutesInput = document.getElementById("travel-minutes");
-const applyBtn = document.getElementById("apply-btn");
+const tabButtons = document.querySelectorAll(".tab-btn");
+const trainGridEl = document.getElementById("train-grid");
 const resetBtn = document.getElementById("reset-btn");
 const warningArea = document.getElementById("warning");
 const resultArea = document.getElementById("result");
 
-const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const STORAGE_KEY = "departureCalculatorSettings";
-const DEFAULT_SCHEDULE_TEXT = "08:30, 12:10, 15:40, 18:20, 21:00";
 const DEFAULT_TRAVEL_MINUTES = 15;
 const IMMEDIATE_THRESHOLD_SECONDS = 179;
+const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"];
+const VALID_TABS = ["weekday", "saturday", "holiday"];
 
 // ===== 순수 계산 함수 =====
 
-function parseScheduleInput(rawText) {
-  const tokens = rawText
-    .split(/[\r\n,]+/)
-    .map((token) => token.trim())
-    .filter((token) => token.length > 0);
+function formatDateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
-  const uniqueValidMap = new Map();
-  const invalidTokens = [];
+function formatTodayHeader(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const dayName = DAY_NAMES[date.getDay()];
+  return `${year}.${month}.${day} (${dayName})`;
+}
 
-  for (const token of tokens) {
-    const match = TIME_PATTERN.exec(token);
-    if (!match) {
-      invalidTokens.push(token);
-      continue;
-    }
+function getScheduleTypeForDate(date, holidays) {
+  const dateKey = formatDateKey(date);
+  const dayOfWeek = date.getDay();
 
-    const hours = Number(match[1]);
-    const minutes = Number(match[2]);
-    const totalSeconds = hours * 3600 + minutes * 60;
-
-    if (!uniqueValidMap.has(totalSeconds)) {
-      uniqueValidMap.set(totalSeconds, token);
-    }
+  if (holidays.includes(dateKey) || dayOfWeek === 0) {
+    return "holiday";
   }
+  if (dayOfWeek === 6) {
+    return "saturday";
+  }
+  return "weekday";
+}
 
-  const validTimes = Array.from(uniqueValidMap.entries())
-    .sort((a, b) => a[0] - b[0])
-    .map(([totalSeconds, timeText]) => ({ timeText, totalSeconds }));
+function getNowTotalSeconds(date) {
+  return date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds();
+}
 
-  return {
-    isEmpty: tokens.length === 0,
-    validTimes,
-    invalidTokens,
-  };
+function parseTimeToSeconds(timeText) {
+  const match = TIME_PATTERN.exec(String(timeText));
+  if (!match) {
+    return null;
+  }
+  return Number(match[1]) * 3600 + Number(match[2]) * 60;
 }
 
 function validateTravelMinutes(rawValue) {
@@ -83,85 +91,92 @@ function formatCurrentTime(date) {
   return `${hours}:${minutes}:${seconds}`;
 }
 
-function selectSchedules(validTimes, travelMinutes, now) {
-  const nowTotalSeconds =
-    now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+function buildTrainGridItems(scheduleTimes, travelMinutes, now) {
+  const nowTotalSeconds = getNowTotalSeconds(now);
   const travelSeconds = travelMinutes * 60;
 
-  const available = validTimes
-    .map((item) => {
-      const departureTotalSeconds = item.totalSeconds - travelSeconds;
-      return {
-        targetTimeText: item.timeText,
-        departureTotalSeconds,
-      };
-    })
-    .filter(
-      (item) =>
-        item.departureTotalSeconds >= 0 &&
-        item.departureTotalSeconds >= nowTotalSeconds
-    );
+  return scheduleTimes.map((timeText) => {
+    const trainTotalSeconds = parseTimeToSeconds(timeText);
+    const departureTotalSeconds =
+      trainTotalSeconds === null ? -1 : trainTotalSeconds - travelSeconds;
 
-  if (available.length === 0) {
     return {
-      first: null,
-      second: null,
-      badgeText: "일정 종료",
-      remainingText: "오늘 탑승 가능 일정 종료",
-      statusType: "ended",
+      timeText,
+      departureTotalSeconds,
+      isDisabled: departureTotalSeconds < nowTotalSeconds,
     };
+  });
+}
+
+function evaluateSelectedTrain(scheduleTimes, selectedTrainTime, travelMinutes, now) {
+  const unselectedResult = {
+    isSelected: false,
+    isExpired: false,
+    first: null,
+    second: null,
+    isLastTrain: false,
+    badgeText: "선택 대기",
+    remainingText: "열차 시간을 선택해 주세요",
+    statusType: "idle",
+  };
+
+  if (!selectedTrainTime) {
+    return unselectedResult;
   }
 
-  const firstItem = available[0];
-  const remainingSeconds = firstItem.departureTotalSeconds - nowTotalSeconds;
+  const selectedIndex = scheduleTimes.indexOf(selectedTrainTime);
+  if (selectedIndex === -1) {
+    return { ...unselectedResult, isExpired: true };
+  }
+
+  const trainTotalSeconds = parseTimeToSeconds(selectedTrainTime);
+  if (trainTotalSeconds === null) {
+    return { ...unselectedResult, isExpired: true };
+  }
+
+  const travelSeconds = travelMinutes * 60;
+  const departureTotalSeconds = trainTotalSeconds - travelSeconds;
+  const remainingSeconds = departureTotalSeconds - getNowTotalSeconds(now);
+
+  if (remainingSeconds < 0) {
+    return { ...unselectedResult, isExpired: true };
+  }
+
   const isImmediate = remainingSeconds <= IMMEDIATE_THRESHOLD_SECONDS;
   const remainingMinutes = Math.floor(remainingSeconds / 60);
   const remainingRemainderSeconds = remainingSeconds % 60;
 
   const first = {
-    targetTimeText: firstItem.targetTimeText,
-    departureTimeText: formatTime(firstItem.departureTotalSeconds),
+    targetTimeText: selectedTrainTime,
+    departureTimeText: formatTime(departureTotalSeconds),
     remainingSeconds,
   };
 
-  const second =
-    available.length >= 2
-      ? {
-          targetTimeText: available[1].targetTimeText,
-          departureTimeText: formatTime(available[1].departureTotalSeconds),
-        }
-      : null;
+  const nextTrainTime =
+    selectedIndex + 1 < scheduleTimes.length ? scheduleTimes[selectedIndex + 1] : null;
+  let second = null;
+  if (nextTrainTime !== null) {
+    const nextTrainSeconds = parseTimeToSeconds(nextTrainTime);
+    if (nextTrainSeconds !== null) {
+      second = {
+        targetTimeText: nextTrainTime,
+        departureTimeText: formatTime(nextTrainSeconds - travelSeconds),
+      };
+    }
+  }
 
   return {
+    isSelected: true,
+    isExpired: false,
     first,
     second,
+    isLastTrain: second === null,
     badgeText: isImmediate ? "지금 출발" : "출발 예정",
     remainingText: isImmediate
       ? "지금 바로 출발"
       : `${remainingMinutes}분 ${remainingRemainderSeconds}초 뒤 출발`,
     statusType: isImmediate ? "now" : "upcoming",
   };
-}
-
-function buildWarningMessage(travelValidation, parsedSchedule) {
-  const messages = [];
-
-  if (!travelValidation.valid) {
-    messages.push(travelValidation.error);
-  }
-
-  if (parsedSchedule.isEmpty) {
-    messages.push("시간표를 1개 이상 입력해 주세요. (24시간제 HH:MM 형식)");
-  } else if (parsedSchedule.invalidTokens.length > 0) {
-    const invalidList = parsedSchedule.invalidTokens.join(", ");
-    if (parsedSchedule.validTimes.length === 0) {
-      messages.push(`유효한 HH:MM 형식의 시각이 없습니다. 잘못된 입력: ${invalidList}`);
-    } else {
-      messages.push(`잘못된 형식의 입력은 제외되었습니다: ${invalidList}`);
-    }
-  }
-
-  return messages.join(" / ");
 }
 
 // ===== localStorage 보조 함수 =====
@@ -174,15 +189,8 @@ function loadSavedSettings() {
     }
 
     const parsed = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed.scheduleText === "string" &&
-      (typeof parsed.travelMinutes === "number" || typeof parsed.travelMinutes === "string")
-    ) {
-      return {
-        scheduleText: parsed.scheduleText,
-        travelMinutes: String(parsed.travelMinutes),
-      };
+    if (parsed && typeof parsed === "object") {
+      return parsed;
     }
     return null;
   } catch (_error) {
@@ -190,9 +198,14 @@ function loadSavedSettings() {
   }
 }
 
-function saveSettings(scheduleText, travelMinutes) {
+function saveSettings(travelMinutes, savedDate, tabKey, selectedTrainTime) {
   try {
-    const payload = JSON.stringify({ scheduleText, travelMinutes });
+    const payload = JSON.stringify({
+      travelMinutes,
+      savedDate,
+      tabKey,
+      selectedTrainTime,
+    });
     window.localStorage.setItem(STORAGE_KEY, payload);
   } catch (_error) {
     // 저장 실패 시에도 앱 동작 유지
@@ -209,6 +222,16 @@ function clearSavedSettings() {
 
 // ===== DOM 렌더링 함수 =====
 
+function renderTodayDate(dateText, dayType) {
+  todayDateEl.textContent = dateText;
+  todayDateEl.className =
+    dayType === "holiday"
+      ? "today-date holiday"
+      : dayType === "saturday"
+      ? "today-date saturday"
+      : "today-date";
+}
+
 function renderCurrentTime(timeText) {
   currentTimeEl.textContent = timeText;
 }
@@ -217,7 +240,96 @@ function renderWarning(message) {
   warningArea.textContent = message;
 }
 
-function createTimeRow(labelText, valueText) {
+function renderTabButtons(activeTab) {
+  tabButtons.forEach((button) => {
+    const isActive = button.dataset.tab === activeTab;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-selected", String(isActive));
+  });
+}
+
+function renderTrainGrid(gridItems, selectedTrainTime) {
+  trainGridEl.innerHTML = "";
+  const fragment = document.createDocumentFragment();
+
+  for (const item of gridItems) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "train-btn";
+    button.dataset.time = item.timeText;
+    button.textContent = item.timeText;
+    button.disabled = item.isDisabled;
+
+    const isSelected = !item.isDisabled && item.timeText === selectedTrainTime;
+    button.classList.toggle("selected", isSelected);
+    button.setAttribute("aria-pressed", String(isSelected));
+
+    fragment.appendChild(button);
+  }
+
+  trainGridEl.appendChild(fragment);
+}
+
+function syncTrainGridStates(gridItems, selectedTrainTime) {
+  const buttons = trainGridEl.querySelectorAll(".train-btn");
+  if (buttons.length !== gridItems.length) {
+    renderTrainGrid(gridItems, selectedTrainTime);
+    return;
+  }
+
+  gridItems.forEach((item, index) => {
+    const button = buttons[index];
+    button.disabled = item.isDisabled;
+    const isSelected = !item.isDisabled && item.timeText === selectedTrainTime;
+    button.classList.toggle("selected", isSelected);
+    button.setAttribute("aria-pressed", String(isSelected));
+  });
+}
+
+function createTrainIconSvg() {
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("class", "train-icon");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+
+  const body = document.createElementNS(svgNS, "rect");
+  body.setAttribute("x", "5");
+  body.setAttribute("y", "3");
+  body.setAttribute("width", "14");
+  body.setAttribute("height", "14");
+  body.setAttribute("rx", "3");
+
+  const windshield = document.createElementNS(svgNS, "path");
+  windshield.setAttribute("d", "M5 10h14");
+
+  const leftLight = document.createElementNS(svgNS, "circle");
+  leftLight.setAttribute("cx", "8.5");
+  leftLight.setAttribute("cy", "13.5");
+  leftLight.setAttribute("r", "1");
+  leftLight.setAttribute("fill", "currentColor");
+  leftLight.setAttribute("stroke", "none");
+
+  const rightLight = document.createElementNS(svgNS, "circle");
+  rightLight.setAttribute("cx", "15.5");
+  rightLight.setAttribute("cy", "13.5");
+  rightLight.setAttribute("r", "1");
+  rightLight.setAttribute("fill", "currentColor");
+  rightLight.setAttribute("stroke", "none");
+
+  const tracks = document.createElementNS(svgNS, "path");
+  tracks.setAttribute("d", "M8 17l-2 4M16 17l2 4M7 20h10");
+
+  svg.append(body, windshield, leftLight, rightLight, tracks);
+  return svg;
+}
+
+function createTimeRow(labelText, valueText, withTrainIcon = false) {
   const row = document.createElement("div");
   row.className = "time-row";
 
@@ -227,11 +339,19 @@ function createTimeRow(labelText, valueText) {
   const value = document.createElement("strong");
   value.textContent = valueText;
 
-  row.append(label, value);
+  if (withTrainIcon) {
+    const valueWrapper = document.createElement("span");
+    valueWrapper.className = "time-value-with-icon";
+    valueWrapper.append(createTrainIconSvg(), value);
+    row.append(label, valueWrapper);
+  } else {
+    row.append(label, value);
+  }
+
   return row;
 }
 
-function renderScheduleResult(selection) {
+function renderScheduleResult(evaluation) {
   resultArea.innerHTML = "";
 
   const firstCard = document.createElement("article");
@@ -242,30 +362,25 @@ function renderScheduleResult(selection) {
 
   const firstTitle = document.createElement("span");
   firstTitle.className = "card-title";
-  firstTitle.textContent = "1순위 추천 일정";
+  firstTitle.textContent = "선택 열차";
 
   const badge = document.createElement("span");
-  badge.className = `status-badge ${selection.statusType}`;
-  badge.textContent = selection.badgeText;
+  badge.className = `status-badge ${evaluation.statusType}`;
+  badge.textContent = evaluation.badgeText;
 
   firstHeader.append(firstTitle, badge);
   firstCard.append(firstHeader);
 
   const remainingEl = document.createElement("p");
-  remainingEl.className = `remaining-time ${selection.statusType}`;
-  remainingEl.textContent = selection.remainingText;
+  remainingEl.className = `remaining-time ${evaluation.statusType}`;
+  remainingEl.textContent = evaluation.remainingText;
   firstCard.append(remainingEl);
 
-  if (selection.first) {
+  if (evaluation.isSelected && evaluation.first) {
     firstCard.append(
-      createTimeRow("목표 시각", selection.first.targetTimeText),
-      createTimeRow("출발 기준 시각", selection.first.departureTimeText)
+      createTimeRow("목표 열차 시각", evaluation.first.targetTimeText, true),
+      createTimeRow("출발 기준 시각", evaluation.first.departureTimeText)
     );
-  } else {
-    const endedNote = document.createElement("p");
-    endedNote.className = "empty-note";
-    endedNote.textContent = "현재 시각 이후 출발 가능한 일정이 없습니다.";
-    firstCard.append(endedNote);
   }
 
   const secondCard = document.createElement("article");
@@ -276,109 +391,241 @@ function renderScheduleResult(selection) {
 
   const secondTitle = document.createElement("span");
   secondTitle.className = "card-title";
-  secondTitle.textContent = "2순위 다음 일정";
+  secondTitle.textContent = "2순위 다음 열차";
 
   secondHeader.append(secondTitle);
   secondCard.append(secondHeader);
 
-  if (selection.second) {
-    secondCard.append(
-      createTimeRow("다음 목표 시각", selection.second.targetTimeText),
-      createTimeRow("출발 기준 시각", selection.second.departureTimeText)
-    );
-  } else {
+  if (!evaluation.isSelected) {
     const emptyNote = document.createElement("p");
     emptyNote.className = "empty-note";
-    emptyNote.textContent = "다음 일정이 없습니다.";
+    emptyNote.textContent = "-";
     secondCard.append(emptyNote);
+  } else if (evaluation.second) {
+    secondCard.append(
+      createTimeRow("다음 열차 시각", evaluation.second.targetTimeText),
+      createTimeRow("출발 기준 시각", evaluation.second.departureTimeText)
+    );
+  } else {
+    const lastTrainNote = document.createElement("p");
+    lastTrainNote.className = "empty-note";
+    lastTrainNote.textContent = "다음 열차 없음 (막차)";
+    secondCard.append(lastTrainNote);
   }
 
   resultArea.append(firstCard, secondCard);
 }
 
-function clearScheduleResult() {
-  resultArea.innerHTML = "";
-}
-
 // ===== 상태 관리 및 이벤트 =====
 
-let appliedState = {
-  canCalculate: false,
-  validTimes: [],
+let appState = {
   travelMinutes: DEFAULT_TRAVEL_MINUTES,
+  activeTab: "weekday",
+  selectedTrainTime: null,
+  selectedDateKey: null,
 };
+
+function getActiveScheduleTimes() {
+  return TIMETABLE_DATA.schedules[appState.activeTab] || [];
+}
+
+function persistState(now) {
+  saveSettings(
+    appState.travelMinutes,
+    formatDateKey(now),
+    appState.selectedTrainTime ? appState.activeTab : null,
+    appState.selectedTrainTime
+  );
+}
 
 function updateDisplay() {
   const now = new Date();
+  const todayDateKey = formatDateKey(now);
+  const todayType = getScheduleTypeForDate(now, TIMETABLE_DATA.holidays);
+
+  renderTodayDate(formatTodayHeader(now), todayType);
   renderCurrentTime(formatCurrentTime(now));
 
-  if (!appliedState.canCalculate) {
-    return;
+  if (appState.selectedTrainTime !== null && appState.selectedDateKey !== todayDateKey) {
+    appState.selectedTrainTime = null;
+    appState.selectedDateKey = null;
+    persistState(now);
   }
 
-  const selection = selectSchedules(
-    appliedState.validTimes,
-    appliedState.travelMinutes,
+  const activeSchedule = getActiveScheduleTimes();
+  const evaluation = evaluateSelectedTrain(
+    activeSchedule,
+    appState.selectedTrainTime,
+    appState.travelMinutes,
     now
   );
-  renderScheduleResult(selection);
+
+  if (evaluation.isExpired) {
+    appState.selectedTrainTime = null;
+    appState.selectedDateKey = null;
+    persistState(now);
+  }
+
+  const gridItems = buildTrainGridItems(activeSchedule, appState.travelMinutes, now);
+  syncTrainGridStates(gridItems, appState.selectedTrainTime);
+  renderScheduleResult(evaluation);
 }
 
-function applyInputs(shouldSave) {
-  const travelValidation = validateTravelMinutes(travelMinutesInput.value);
-  const parsedSchedule = parseScheduleInput(scheduleInput.value);
-  const warningMessage = buildWarningMessage(travelValidation, parsedSchedule);
-
-  renderWarning(warningMessage);
-
-  if (!travelValidation.valid || parsedSchedule.validTimes.length === 0) {
-    appliedState = {
-      canCalculate: false,
-      validTimes: [],
-      travelMinutes: DEFAULT_TRAVEL_MINUTES,
-    };
-    clearScheduleResult();
+function handleTabClick(event) {
+  const button = event.currentTarget;
+  const nextTab = button.dataset.tab;
+  if (!VALID_TABS.includes(nextTab)) {
     return;
   }
 
-  appliedState = {
-    canCalculate: true,
-    validTimes: parsedSchedule.validTimes,
-    travelMinutes: travelValidation.travelMinutes,
-  };
+  const now = new Date();
+  if (nextTab !== appState.activeTab) {
+    appState.activeTab = nextTab;
+    appState.selectedTrainTime = null;
+    appState.selectedDateKey = null;
+    persistState(now);
 
-  if (shouldSave) {
-    saveSettings(scheduleInput.value, travelValidation.travelMinutes);
+    renderTabButtons(appState.activeTab);
+    const gridItems = buildTrainGridItems(
+      getActiveScheduleTimes(),
+      appState.travelMinutes,
+      now
+    );
+    renderTrainGrid(gridItems, appState.selectedTrainTime);
+    updateDisplay();
+  }
+}
+
+function handleTrainGridClick(event) {
+  const button = event.target.closest(".train-btn");
+  if (!button || button.disabled) {
+    return;
   }
 
+  const clickedTime = button.dataset.time;
+  const now = new Date();
+  const evaluation = evaluateSelectedTrain(
+    getActiveScheduleTimes(),
+    clickedTime,
+    appState.travelMinutes,
+    now
+  );
+
+  if (!evaluation.isSelected || evaluation.isExpired) {
+    updateDisplay();
+    return;
+  }
+
+  appState.selectedTrainTime = clickedTime;
+  appState.selectedDateKey = formatDateKey(now);
+  persistState(now);
+  settingsPanelEl.open = false;
   updateDisplay();
 }
 
-function handleApply() {
-  applyInputs(true);
+function handleTravelMinutesInput() {
+  const validation = validateTravelMinutes(travelMinutesInput.value);
+  if (!validation.valid) {
+    renderWarning(validation.error);
+    return;
+  }
+
+  renderWarning("");
+  const now = new Date();
+  appState.travelMinutes = validation.travelMinutes;
+  persistState(now);
+  updateDisplay();
 }
 
 function handleReset() {
+  const now = new Date();
   clearSavedSettings();
-  scheduleInput.value = DEFAULT_SCHEDULE_TEXT;
+
+  appState = {
+    travelMinutes: DEFAULT_TRAVEL_MINUTES,
+    activeTab: getScheduleTypeForDate(now, TIMETABLE_DATA.holidays),
+    selectedTrainTime: null,
+    selectedDateKey: null,
+  };
+
   travelMinutesInput.value = String(DEFAULT_TRAVEL_MINUTES);
-  applyInputs(false);
+  renderWarning("");
+  renderTabButtons(appState.activeTab);
+
+  const gridItems = buildTrainGridItems(
+    getActiveScheduleTimes(),
+    appState.travelMinutes,
+    now
+  );
+  renderTrainGrid(gridItems, appState.selectedTrainTime);
+  updateDisplay();
 }
 
 function initializeApp() {
+  const now = new Date();
+  const todayDateKey = formatDateKey(now);
+  const todayTab = getScheduleTypeForDate(now, TIMETABLE_DATA.holidays);
+
+  stationNameEl.textContent = TIMETABLE_DATA.stationName;
+
+  let travelMinutes = DEFAULT_TRAVEL_MINUTES;
+  let activeTab = todayTab;
+  let selectedTrainTime = null;
+  let selectedDateKey = null;
+
   const saved = loadSavedSettings();
   if (saved) {
-    scheduleInput.value = saved.scheduleText;
-    travelMinutesInput.value = saved.travelMinutes;
-  } else {
-    scheduleInput.value = DEFAULT_SCHEDULE_TEXT;
-    travelMinutesInput.value = String(DEFAULT_TRAVEL_MINUTES);
+    const travelValidation = validateTravelMinutes(saved.travelMinutes);
+    if (travelValidation.valid) {
+      travelMinutes = travelValidation.travelMinutes;
+    }
+
+    if (
+      saved.savedDate === todayDateKey &&
+      VALID_TABS.includes(saved.tabKey) &&
+      typeof saved.selectedTrainTime === "string"
+    ) {
+      const savedSchedule = TIMETABLE_DATA.schedules[saved.tabKey] || [];
+      const savedEval = evaluateSelectedTrain(
+        savedSchedule,
+        saved.selectedTrainTime,
+        travelMinutes,
+        now
+      );
+
+      if (savedEval.isSelected && !savedEval.isExpired) {
+        activeTab = saved.tabKey;
+        selectedTrainTime = saved.selectedTrainTime;
+        selectedDateKey = todayDateKey;
+      }
+    }
   }
 
-  applyInputs(false);
+  appState = {
+    travelMinutes,
+    activeTab,
+    selectedTrainTime,
+    selectedDateKey,
+  };
+
+  travelMinutesInput.value = String(appState.travelMinutes);
+  renderWarning("");
+  renderTabButtons(appState.activeTab);
+
+  const gridItems = buildTrainGridItems(
+    getActiveScheduleTimes(),
+    appState.travelMinutes,
+    now
+  );
+  renderTrainGrid(gridItems, appState.selectedTrainTime);
+  updateDisplay();
 }
 
-applyBtn.addEventListener("click", handleApply);
+tabButtons.forEach((button) => {
+  button.addEventListener("click", handleTabClick);
+});
+trainGridEl.addEventListener("click", handleTrainGridClick);
+travelMinutesInput.addEventListener("input", handleTravelMinutesInput);
 resetBtn.addEventListener("click", handleReset);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
