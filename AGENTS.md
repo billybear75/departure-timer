@@ -1,5 +1,5 @@
 # Project Rules
-1. 별도 빌드 도구 없이 순수 HTML, CSS, JavaScript 3개 파일(index.html, style.css, app.js)만 사용한다.
+1. 별도 빌드 도구 없이 순수 HTML, CSS, JavaScript 4개 파일(index.html, style.css, timetable.js, app.js)만 사용한다.
 2. 요청하지 않은 기능을 임의로 추가하거나 기존 정상 동작 코드를 리팩토링하지 않는다.
 3. 코드를 수정하기 전 변경할 파일명과 수정 의도를 3줄 이내로 먼저 설명하고 승인을 기다린다.
 4. 오류 수정 시 전체 파일을 덮어쓰지 않고 원인이 발생한 함수 단위만 수정한다.
