@@ -151,8 +151,14 @@ function evaluateSelectedTrain(scheduleTimes, selectedTrainTime, travelMinutes, 
   }
 
   const isImmediate = remainingSeconds <= IMMEDIATE_THRESHOLD_SECONDS;
-  const remainingMinutes = Math.floor(remainingSeconds / 60);
-  const remainingRemainderSeconds = remainingSeconds % 60;
+  const totalMinutes = Math.floor(remainingSeconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  const remainingText = isImmediate
+    ? "지금 바로 출발"
+    : totalMinutes >= 60
+    ? `${hours}시간 ${String(mins).padStart(2, "0")}분 뒤 출발`
+    : `${totalMinutes}분 뒤 출발`;
 
   const first = {
     targetTimeText: formatDisplayTime(selectedTrainTime),
@@ -180,9 +186,7 @@ function evaluateSelectedTrain(scheduleTimes, selectedTrainTime, travelMinutes, 
     second,
     isLastTrain: second === null,
     badgeText: isImmediate ? "지금 출발" : "출발 예정",
-    remainingText: isImmediate
-      ? "지금 바로 출발"
-      : `${remainingMinutes}분 ${remainingRemainderSeconds}초 뒤 출발`,
+    remainingText,
     statusType: isImmediate ? "now" : "upcoming",
   };
 }
